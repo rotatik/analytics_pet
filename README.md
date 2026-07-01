@@ -31,7 +31,6 @@
 ```
 movie-analytics/
 ├── main.py          # Основной скрипт анализа
-├── analysis_ml.py   # Скрипт с ML моделями
 ├── movies.csv       # Датасет (скачать отдельно)
 ├── analysis.png     # Графики EDA
 ├── analysis_ml.png  # Графики ML
