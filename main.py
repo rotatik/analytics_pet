@@ -1,92 +1,127 @@
-# ======================================
-# Pet Project: Анализ данных о фильмах
-# ======================================
-
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_absolute_error, r2_score
 
-# --- 1. ЗАГРУЗКА ДАННЫХ ---
-# Датасет: https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata
-# Скачай movies.csv и положи рядом с этим файлом
-
+# 1 ЗАГРУЗКА И ОЧИСТКА 
 df = pd.read_csv("movies.csv")
-
-print("=== ПЕРВЫЙ ВЗГЛЯД НА ДАННЫЕ ===")
-print(df.head())
-print(f"\nРазмер датасета: {df.shape[0]} строк, {df.shape[1]} столбцов")
-print(f"\nТипы данных:\n{df.dtypes}")
-print(f"\nПропущенные значения:\n{df.isnull().sum()}")
-
-
-# --- 2. ОЧИСТКА ДАННЫХ ---
-print("\n=== ОЧИСТКА ДАННЫХ ===")
-
-# Убираем дубликаты
 df = df.drop_duplicates()
-
-# Убираем строки где нет бюджета или выручки
 df = df[(df['budget'] > 0) & (df['revenue'] > 0)]
-
-# Добавляем новый столбец - прибыль
 df['profit'] = df['revenue'] - df['budget']
-
-# Конвертируем дату выхода
 df['release_date'] = pd.to_datetime(df['release_date'])
 df['year'] = df['release_date'].dt.year
+df['roi'] = df['profit'] / df['budget']  # return on investment
 
-print(f"Датасет после очистки: {df.shape[0]} строк")
-
-
-# --- 3. БАЗОВАЯ СТАТИСТИКА ---
-print("\n=== БАЗОВАЯ СТАТИСТИКА ===")
-print(df[['budget', 'revenue', 'profit', 'vote_average']].describe().round(2))
-
-print(f"\nСредний рейтинг фильмов: {df['vote_average'].mean():.2f}")
-print(f"Самый прибыльный фильм: {df.loc[df['profit'].idxmax(), 'title']}")
-print(f"Самый убыточный фильм: {df.loc[df['profit'].idxmin(), 'title']}")
+print(f"Датасет: {len(df)} фильмов")
 
 
-# --- 4. ВИЗУАЛИЗАЦИЯ ---
+# 2 ЛИНЕЙНАЯ РЕГРЕССИЯ
+# Задача: предсказать выручку по бюджету и рейтингу
+print("\n ЛИНЕЙНАЯ РЕГРЕССИЯ ")
+
+features = ['budget', 'vote_average', 'vote_count']
+target = 'revenue'
+
+# Убираем строки с пропусками в нужных столбцах
+ml_df = df[features + [target]].dropna()
+
+X = ml_df[features]
+y = ml_df[target]
+
+# Делим на обучающую и тестовую выборки (80/20)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+# Обучаем модель
+model = LinearRegression()
+model.fit(X_train, y_train)
+
+# Оцениваем качество
+y_pred = model.predict(X_test)
+mae = mean_absolute_error(y_test, y_pred)
+r2 = r2_score(y_test, y_pred)
+
+print(f"R² score: {r2:.3f}  (чем ближе к 1 — тем лучше)")
+print(f"MAE: ${mae/1e6:.1f} млн  (средняя ошибка предсказания)")
+print(f"\nВлияние признаков на выручку:")
+for feat, coef in zip(features, model.coef_):
+    print(f"  {feat}: {coef:.2f}")
+
+# Предсказание для нового фильма
+new_film = pd.DataFrame([[50_000_000, 7.5, 1000]], columns=features)
+prediction = model.predict(new_film)[0]
+print(f"\nПредсказание для фильма (бюджет $50M, рейтинг 7.5): ${prediction/1e6:.1f} млн")
+
+
+# 3 КЛАСТЕРИЗАЦИЯ KMeans (sklearn)
+# Задача: разбить фильмы на группы по бюджету и прибыли
+print("\n КЛАСТЕРИЗАЦИЯ KMeans ")
+
+cluster_features = ['budget', 'profit', 'vote_average']
+cluster_df = df[cluster_features].dropna()
+
+# Масштабируем данные (важно для KMeans!)
+scaler = StandardScaler()
+scaled = scaler.fit_transform(cluster_df)
+
+# Обучаем KMeans на 4 кластера
+kmeans = KMeans(n_clusters=4, random_state=42, n_init=10)
+cluster_df = cluster_df.copy()
+cluster_df['cluster'] = kmeans.fit_predict(scaled)
+
+# Смотрим что получилось
+print(cluster_df.groupby('cluster').agg({
+    'budget': lambda x: f"${x.mean()/1e6:.0f}M",
+    'profit': lambda x: f"${x.mean()/1e6:.0f}M",
+    'vote_average': 'mean'
+}).rename(columns={'budget': 'средний бюджет', 'profit': 'средняя прибыль', 'vote_average': 'средний рейтинг'}))
+
+
+#  4 ВИЗУАЛИЗАЦИЯ 
 fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-fig.suptitle("Анализ фильмов", fontsize=16, fontweight='bold')
+fig.suptitle("Анализ фильмов + ML", fontsize=16, fontweight='bold')
 
-# График 1: Распределение рейтингов
-axes[0, 0].hist(df['vote_average'], bins=20, color='steelblue', edgecolor='white')
-axes[0, 0].set_title("Распределение рейтингов")
-axes[0, 0].set_xlabel("Рейтинг")
-axes[0, 0].set_ylabel("Количество фильмов")
+# График 1: Предсказание vs реальность
+axes[0, 0].scatter(y_test/1e6, y_pred/1e6, alpha=0.4, color='steelblue')
+axes[0, 0].plot([0, y_test.max()/1e6], [0, y_test.max()/1e6], 'r--', linewidth=2)
+axes[0, 0].set_title(f"Регрессия: предсказание vs реальность\nR² = {r2:.3f}")
+axes[0, 0].set_xlabel("Реальная выручка (млн $)")
+axes[0, 0].set_ylabel("Предсказанная выручка (млн $)")
 
-# График 2: Бюджет vs Выручка
-axes[0, 1].scatter(df['budget'] / 1e6, df['revenue'] / 1e6, alpha=0.4, color='coral')
-axes[0, 1].set_title("Бюджет vs Выручка (млн $)")
-axes[0, 1].set_xlabel("Бюджет")
-axes[0, 1].set_ylabel("Выручка")
+# График 2: Кластеры
+colors_list = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12']
+for i in range(4):
+    mask = cluster_df['cluster'] == i
+    axes[0, 1].scatter(
+        cluster_df[mask]['budget']/1e6,
+        cluster_df[mask]['profit']/1e6,
+        alpha=0.5, label=f'Кластер {i}', color=colors_list[i]
+    )
+axes[0, 1].set_title("Кластеры фильмов")
+axes[0, 1].set_xlabel("Бюджет (млн $)")
+axes[0, 1].set_ylabel("Прибыль (млн $)")
+axes[0, 1].legend()
 
-# График 3: Количество фильмов по годам
-films_by_year = df.groupby('year').size()
-axes[1, 0].plot(films_by_year.index, films_by_year.values, color='green', linewidth=2)
-axes[1, 0].set_title("Количество фильмов по годам")
-axes[1, 0].set_xlabel("Год")
-axes[1, 0].set_ylabel("Количество")
+# График 3: Корреляционная матрица
+corr_cols = ['budget', 'revenue', 'profit', 'vote_average', 'vote_count']
+corr = df[corr_cols].corr()
+sns.heatmap(corr, annot=True, fmt='.2f', cmap='coolwarm',
+            ax=axes[1, 0], square=True)
+axes[1, 0].set_title("Корреляции между признаками")
 
-# График 4: Топ-10 самых прибыльных фильмов
+# График 4: Топ-10 прибыльных фильмов
 top10 = df.nlargest(10, 'profit')[['title', 'profit']]
-axes[1, 1].barh(top10['title'], top10['profit'] / 1e6, color='mediumpurple')
-axes[1, 1].set_title("Топ-10 прибыльных фильмов (млн $)")
-axes[1, 1].set_xlabel("Прибыль")
+axes[1, 1].barh(top10['title'], top10['profit']/1e6, color='mediumpurple')
+axes[1, 1].set_title("Топ-10 прибыльных фильмов")
+axes[1, 1].set_xlabel("Прибыль (млн $)")
 
 plt.tight_layout()
-plt.savefig("analysis.png", dpi=150)
+plt.savefig("analysis_ml.png", dpi=150)
 plt.show()
-print("\nГрафики сохранены в analysis.png")
-
-
-# --- 5. ВЫВОДЫ ---
-print("\n=== ВЫВОДЫ ===")
-print(f"• Всего проанализировано фильмов: {len(df)}")
-print(f"• Средний бюджет: ${df['budget'].mean()/1e6:.1f} млн")
-print(f"• Средняя выручка: ${df['revenue'].mean()/1e6:.1f} млн")
-print(f"• Корреляция бюджета и выручки: {df['budget'].corr(df['revenue']):.2f}")
-print(f"• % прибыльных фильмов: {(df['profit'] > 0).mean()*100:.1f}%")
+print("\nГотово! Графики сохранены в analysis_ml.png")
